@@ -824,10 +824,20 @@
       'ms over25ms=' + f.filter(v => v > 25).length + ' | calm-frames=' + perf.calmN + ' max=' + perf.calmMax.toFixed(1) + 'ms | balls=' + world.balls.length + ' snowmen=' + world.snowmen.length);
     perf.fast = []; perf.calmN = 0; perf.calmMax = 0; perf.t = 0;
   }
+  // 커서가 눈·눈덩이·눈사람 가까이에 있는가. 위젯에서는 커서가 화면 어디서 움직이든 소식이 오므로,
+  // 다른 프로그램(브라우저 등)을 쓰느라 움직이는 커서 때문에 60fps 로 그리지 않도록 가까울 때만 빠르게 그린다
+  function pointerNear() {
+    if (!NATIVE || world.ctrlHover > 0) return true;
+    const P = world.pointer, x = P.x, y = P.y;
+    for (const s of world.surfaces) if (x > s.X0 - 40 && x < s.X1 + 40 && y > s.baseY - s.maxH - 80 && y < s.baseY + 16) return true;
+    for (const b of world.balls) if (Math.abs(x - b.x) < b.R + 120 && Math.abs(y - b.y) < b.R + 120) return true;
+    for (const m of world.snowmen) if (Math.abs(x - m.x) < 300 && Math.abs(y - m.parts[1].y) < 300) return true;
+    return false;
+  }
   // 지금 화면에 빠르게 움직이는 것이 있는가 (있으면 60fps, 없으면 calmMs 간격)
   function busy() {
     if (world.held || world.pressMan || world.plow || world.winPlows.length || world.particles.list.length) return true;
-    if (world.time - world.pointer.movedAt < 1.2) return true;
+    if (world.time - world.pointer.movedAt < 1.2 && pointerNear()) return true;
     for (const b of world.balls) if (b.state !== 'free' && b.state !== 'stacked' || b.vx !== 0 || b.contact < 0.9 || b.form < 1) return true;
     for (const s of world.snowmen) if (s.hopY > 0 || s.drag || s.gvy !== 0 || s.chat || (s.state !== 'idle' && s.state !== 'asleep' && s.state !== 'sleepy') || (s.bubble && s.bubble.t < 0.5)) return true;
     return false;
