@@ -1,0 +1,35 @@
+# Windows 용 sobok.exe 를 빌드해 이 저장소의 Releases 에 올린다.
+# main 에 코드가 올라오면 저절로 돌고, Actions 탭에서 수동으로도 돌릴 수 있다.
+# 받는 주소: https://github.com/<계정>/sobok/releases/latest/download/sobok.exe
+name: windows
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'css/**', 'index.html', 'electron/settings.html', 'src-tauri/**', 'scripts/copy-web.js', '.github/workflows/windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm install --no-save @tauri-apps/cli
+      - run: npx tauri build --no-bundle
+      - name: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la src-tauri/target/release/sobok.exe
+          TAG="build-$(date -u +%Y%m%d-%H%M%S)"
+          gh release create "$TAG" src-tauri/target/release/sobok.exe \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "소복소복 $TAG" --notes "커밋 $GITHUB_SHA 에서 빌드한 Windows 실행 파일"
