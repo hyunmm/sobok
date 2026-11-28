@@ -1,4 +1,5 @@
 // plow.js — 눈이 너무 쌓이면 화면 밖에서 들어와 바닥 눈을 밀고 지나가는 제설차
+// 창 윗면에는 작은 제설차가 한 대씩 올라가 창 끝에서 끝까지 눈을 밀어 떨어뜨린다
 (function () {
   'use strict';
   const SX = window.SX, U = SX.util;
@@ -8,14 +9,54 @@
   const SCALE = 0.62;       // 제설차 크기
   const HOP = !!window.snowNative && /Mac/i.test(navigator.platform || navigator.userAgent || '');   // 맥: Dock 위로 폴짝 뛰어 오르고 내려온다
   const GRAV = 1900;
+  const WIN_SCALE = 0.3;    // 창 위를 달리는 작은 제설차 크기
+  const WIN_SPEED = 190;    // px/s
 
   class Plow {
-    constructor(world, dir) {
+    // surf 를 주면 그 창 윗면만 달리는 작은 제설차가 된다
+    constructor(world, dir, surf) {
       this.dir = dir;                              // +1: 왼쪽에서 오른쪽으로
-      this.x = dir > 0 ? -60 : world.W + 60;       // 삽날 앞끝의 x
-      this.t = 0; this.pile = 0; this.done = false;
-      this.baseY = null; this.puffT = 0;
+      this.surf = surf || null;
+      this.scale = surf ? WIN_SCALE : SCALE;
+      this.speed = surf ? WIN_SPEED : SPEED;
+      this.u = surf ? (dir > 0 ? 0 : surf.n) : 0;  // 창 위에서는 창 왼쪽 끝으로부터의 거리 (창이 움직여도 따라간다)
+      this.x = surf ? surf.X0 + this.u : dir > 0 ? -60 : world.W + 60;   // 삽날 앞끝의 x
+      this.t = 0; this.pile = 0; this.done = false; this.dumped = 0;
+      this.baseY = surf ? surf.baseY : null; this.puffT = 0;
       this.vy = 0; this.air = false; this.tilt = 0;
+      this.alpha = surf ? 0 : 1;                   // 창 위의 제설차는 나타났다가 사라진다
+    }
+
+    // 창 위의 작은 제설차: 그 창의 눈만 밀고, 창 끝에 닿으면 밀고 온 눈을 아래로 떨어뜨린다
+    updateWin(dt, world) {
+      const s = this.surf, dir = this.dir;
+      if (world.surfaces.indexOf(s) < 0) { this.done = true; return; }   // 창이 닫히거나 가려졌다
+      this.t += dt;
+      const prevU = this.u;
+      const end = dir > 0 ? s.n : 0;
+      const left = dir * (end - this.u);
+      if (left > 0) this.u += dir * Math.min(left, this.speed * dt);
+      this.x = s.X0 + this.u; this.baseY = s.baseY;
+      const prev = s.X0 + prevU;
+      const removed = s.plowRange(Math.min(prev, this.x), Math.max(prev, this.x));
+      this.pile = Math.min(900, this.pile + removed);
+      const P = world.particles, by = this.baseY;
+      if (removed > 0.5 && Math.random() < 0.6) P.puff(this.x + dir * U.rand(0, 8), by - U.rand(3, 12), dir * U.rand(40, 160), -U.rand(30, 140), U.rand(1, 2.2), U.rand(0.4, 0.9));
+      // 이미 치워진 창이라 밀 눈이 없고 다 지나왔으면 사라진다
+      if (left <= 0) {
+        // 창 끝: 삽날에 밀려 온 눈더미를 창 밖으로 쏟는다
+        const n = Math.min(14, Math.ceil(this.pile / 60));
+        for (let i = this.dumped; i < n; i++) P.clump(this.x + dir * U.rand(2, 10), by - U.rand(2, 10), dir * U.rand(40, 140), -U.rand(0, 60), U.rand(1.8, 3.6));
+        this.dumped = Math.max(this.dumped, n);
+        this.pile = 0;
+        this.alpha -= dt * 2.5;
+        if (this.alpha <= 0) this.done = true;
+      } else this.alpha = Math.min(1, this.alpha + dt * 4);
+      for (const bl of world.balls) {               // 창 위의 눈덩이는 폴짝 뛰어 넘는다
+        if (bl.state !== 'free' || bl.parent || bl.contact < 0.5 || bl.contactSurf !== s) continue;
+        const d = dir * (bl.x - this.x);
+        if (d > -4 && d < bl.R + 14) { bl.vy = -420 - Math.min(bl.R, 60); bl.y -= 3; bl.contact = 0; bl.squash.v -= 1.2; }
+      }
     }
 
     // 바닥 높이가 달라지는 곳(Dock 윗면)에서는 삽날이 가장자리에 닿기 직전까지 바닥을 쓸다가 늦게 뛰어오르고,
@@ -52,6 +93,7 @@
     }
 
     update(dt, world) {
+      if (this.surf) return this.updateWin(dt, world);
       this.t += dt;
       const prev = this.x, dir = this.dir;
       this.x += dir * SPEED * dt;
@@ -95,10 +137,12 @@
     }
 
     draw(ctx) {
-      if (this.baseY === null) return;
-      const t = this.t, dir = this.dir;
+      if (this.baseY === null || this.alpha <= 0) return;
+      if (this.surf && !this.surf.visible(this.x)) return;   // 다른 창에 가려진 곳에서는 그리지 않는다
+      const t = this.t, dir = this.dir, SCALE = this.scale;
       const bob = Math.sin(t * 17) * 0.9 + Math.sin(t * 7.3) * 0.7;
       ctx.save();
+      ctx.globalAlpha = this.alpha;
       ctx.translate(this.x, this.baseY + 1);
       ctx.scale(dir * SCALE, SCALE);                  // 이후 +x 가 진행 방향
       if (HOP) ctx.rotate(this.tilt);                 // 뛰어오를 때 앞코가 들린다

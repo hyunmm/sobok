@@ -14,7 +14,7 @@
     W: 0, H: 0, dpr: 1, dprCap: 2, time: 0,
     surfaces: [], ground: null, grounds: [], balls: [], snowmen: [], effects: [], twinkles: [],
     stash: new Map(),         // 다른 창에 가려져 잠시 안 보이는 창의 눈 (다시 보이면 그대로 돌아온다)
-    plow: null, plowT: 3, plowDir: 1, fsRects: [], ctrl: false, pressMan: null, ctrlHover: 0,
+    plow: null, winPlows: [], plowT: 3, plowDir: 1, fsRects: [], ctrl: false, pressMan: null, ctrlHover: 0,
     pointer: { x: -9999, y: -9999, down: false, movedAt: -99 },
     held: null, snapHint: null, hintGlow: 0,
     lastInteract: 0, prevInteract: 0,
@@ -37,7 +37,7 @@
     if (!NATIVE) world.wallpaper = SX.paintWallpaper(W, H, dpr);
     world.maxBallR = U.clamp(H * 0.1, 56, 104);
 
-    world.surfaces = []; world.ground = null; world.grounds = []; world.stash.clear(); world.plow = null; world.pressMan = null;
+    world.surfaces = []; world.ground = null; world.grounds = []; world.stash.clear(); world.plow = null; world.winPlows = []; world.pressMan = null;
     world.balls = []; world.snowmen = []; world.effects = []; world.particles.list = [];
     world.held = null; world.snapHint = null; world.pending = null; world.made = 0;
     syncSurfaces(SX.desktop.getSurfaces(W, H), world.startFill);
@@ -50,7 +50,7 @@
   let spaceKey = 'normal';
   function switchSpace(key) {
     if (key === spaceKey) return;
-    spaces.set(spaceKey, { surfaces: world.surfaces, stash: new Map(world.stash), balls: world.balls, snowmen: world.snowmen, effects: world.effects, plow: world.plow, twinkles: world.twinkles });
+    spaces.set(spaceKey, { surfaces: world.surfaces, stash: new Map(world.stash), balls: world.balls, snowmen: world.snowmen, effects: world.effects, plow: world.plow, winPlows: world.winPlows, twinkles: world.twinkles });
     const n = spaces.get(key);
     spaces.delete(key);
     spaceKey = key;
@@ -60,9 +60,9 @@
     world.stash.clear();
     if (n) {
       n.stash.forEach((v, k) => world.stash.set(k, v));
-      world.surfaces = n.surfaces; world.balls = n.balls; world.snowmen = n.snowmen; world.effects = n.effects; world.plow = n.plow; world.twinkles = n.twinkles;
+      world.surfaces = n.surfaces; world.balls = n.balls; world.snowmen = n.snowmen; world.effects = n.effects; world.plow = n.plow; world.winPlows = n.winPlows || []; world.twinkles = n.twinkles;
     } else {
-      world.surfaces = []; world.balls = []; world.snowmen = []; world.effects = []; world.plow = null; world.twinkles = [];
+      world.surfaces = []; world.balls = []; world.snowmen = []; world.effects = []; world.plow = null; world.winPlows = []; world.twinkles = [];
     }
     world.grounds = world.surfaces.filter(s => !s.isWin);
     world.ground = world.grounds[0] || null;
@@ -466,10 +466,25 @@
   // ================= 제설차 =================
   // 바닥 눈이 일정 높이만큼 쌓이면 화면 밖에서 제설차가 들어와 밀고 지나간다.
   const PLOW_AT = (NATIVE ? 5 : 10) * 96 / 25.4;      // 위젯에서는 5mm(약 19px)
+  // 창 위 눈은 정해진 모양의 1.25배까지만 쌓인다. 그 모양의 1.1배를 넘게 쌓인(거의 꽉 찬) 창이 있으면 제설차를 부른다
+  const winFull = s => { let h = 0, t = 0; for (let i = 0; i < s.n; i += 4) { h += s.h[i]; t += s.target[i]; } return t > 0 && h >= t * 1.1; };
   function callPlow() {
-    if (world.plow || !world.grounds.length) return;
-    world.plow = new SX.Plow(world, world.plowDir);
+    if (world.plow || world.winPlows.length) return;
+    if (world.grounds.length) world.plow = new SX.Plow(world, world.plowDir);
+    callWinPlows(world.plowDir);
     world.plowDir = -world.plowDir;                 // 다음에는 반대쪽에서 온다
+  }
+  // 창 윗면마다 작은 제설차를 올려 보낸다. 눈이 거의 없거나 대부분 가려진 창은 건너뛴다
+  const WIN_PLOW_MIN = 1;                            // 평균 1px 이상 쌓인 창만
+  function callWinPlows(dir) {
+    if (world.time < (world.holdUntil || 0)) return;
+    for (const s of world.surfaces) {
+      if (!s.isWin || s.n < 60 || s.mean() < WIN_PLOW_MIN) continue;
+      let vis = 0;
+      for (let i = 0; i < s.n; i += 8) if (s.visible(s.X0 + i)) vis++;
+      if (vis * 8 < s.n * 0.5) continue;
+      world.winPlows.push(new SX.Plow(world, dir, s));
+    }
   }
   SX.callPlow = callPlow;
 
@@ -486,6 +501,11 @@
     setTimeout(callPlow, 16000);
   }
   function updatePlow(dt) {
+    if (world.winPlows.length) {
+      for (const p of world.winPlows) p.update(dt, world);
+      world.winPlows = world.winPlows.filter(p => !p.done);
+      if (!world.winPlows.length && !world.plow) world.plowT = 20;
+    }
     if (world.plow) {
       world.plow.update(dt, world);
       // 제설차가 먼저 지나간 모니터가 먼저 다시 쌓이기 시작하면 모니터마다 눈 높이가 달라진다.
@@ -494,11 +514,13 @@
       if (world.plow.done) { world.plow = null; world.plowT = 20; }
       return;
     }
+    if (world.winPlows.length) return;
     world.plowT -= dt;
     if (world.plowT > 0) return;
     world.plowT = 1.5;
     if (!NATIVE) return;                             // 웹 프로토타입에서는 SX.callPlow() 로만 부른다
-    for (const g of world.grounds) if (g.mean() >= PLOW_AT) { callPlow(); break; }
+    for (const g of world.grounds) if (g.mean() >= PLOW_AT) { callPlow(); return; }
+    for (const s of world.surfaces) if (s.isWin && s.n >= 60 && winFull(s)) { callPlow(); return; }   // 바닥보다 창 위에 먼저 많이 쌓였을 때
   }
 
   // ================= 안내 문구 =================
@@ -676,6 +698,7 @@
     for (const b of world.balls) if (!b.parent) b.drawShadow(ctx, world);
 
     if (world.plow) world.plow.draw(ctx);
+    for (const p of world.winPlows) p.draw(ctx);
     for (const s of world.snowmen) s.draw(ctx, world);
 
     // 올려놓을 수 있는 자리 안내
@@ -803,7 +826,7 @@
   }
   // 지금 화면에 빠르게 움직이는 것이 있는가 (있으면 60fps, 없으면 calmMs 간격)
   function busy() {
-    if (world.held || world.pressMan || world.plow || world.particles.list.length) return true;
+    if (world.held || world.pressMan || world.plow || world.winPlows.length || world.particles.list.length) return true;
     if (world.time - world.pointer.movedAt < 1.2) return true;
     for (const b of world.balls) if (b.state !== 'free' && b.state !== 'stacked' || b.vx !== 0 || b.contact < 0.9 || b.form < 1) return true;
     for (const s of world.snowmen) if (s.hopY > 0 || s.drag || s.gvy !== 0 || s.chat || (s.state !== 'idle' && s.state !== 'asleep' && s.state !== 'sleepy') || (s.bubble && s.bubble.t < 0.5)) return true;
