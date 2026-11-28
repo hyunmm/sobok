@@ -374,13 +374,15 @@ fn start_overlay(app: &AppHandle) -> tauri::Result<()> {
     overlay.show()?;
     win::topmost(raw);
 
-    // 커서는 매 16ms, 창 목록은 64ms 마다 읽고, 바뀌었을 때만 화면 쪽에 보낸다
+    // 커서는 매 16ms, 창 목록은 64ms 마다 읽고, 바뀌었을 때만 화면 쪽에 보낸다.
+    // 창 배치가 바뀌면(창을 끌고 있으면) 0.5초 동안은 창 목록도 매 16ms 읽어서 창 위의 눈이 창과 함께 움직인다
     let app2 = app.clone();
     let pid = std::process::id();
     let stress = std::env::var("SOBOK_STRESS").ok(); // 점검용: 눈덩이·눈사람·제설차를 자동으로 등장시킨다
     std::thread::spawn(move || {
         let (mut tick, mut last_cur, mut last_snap) = (0u64, (i32::MIN, 0), String::new());
         let (mut area, mut ready_at) = ((x0, y0, x1, y1), 0u64);
+        let mut fast_until = 0u64;
         loop {
             std::thread::sleep(Duration::from_millis(16));
             tick += 1;
@@ -398,7 +400,7 @@ fn start_overlay(app: &AppHandle) -> tauri::Result<()> {
             if stress.is_some() && tick == ready_at + 300 {
                 emit_cmd(&app2, "stress", json!(stress)); // "settings" 이면 화면 쪽에서 설정 창 열기를 시험한다
             }
-            if tick % 4 == 0 {
+            if tick % 4 == 0 || tick < fast_until {
                 let (c, fg, w) = win::snapshot(pid);
                 let mons = win::monitors();
                 // 모니터를 꽂거나 뽑거나 해상도가 바뀌면 창 크기를 다시 맞춘다
@@ -412,6 +414,7 @@ fn start_overlay(app: &AppHandle) -> tauri::Result<()> {
                 let s = payload.to_string();
                 if s != last_snap {
                     last_snap = s;
+                    fast_until = tick + 30;
                     let _ = app2.emit_to("overlay", "snap", payload);
                 }
             }

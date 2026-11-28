@@ -111,11 +111,18 @@
     // 실제 창이 움직이면 눈도 함께 따라간다. 크게 움직이면 눈이 조금 털려 떨어진다.
     moveTo(x0, y, world) {
       const nx = Math.round(x0) - this.pad, ny = Math.round(y);
-      const dx = nx - this.X0, dy = ny - this.baseY;
+      let dx = nx - this.X0, dy = ny - this.baseY;
       if (!dx && !dy) return;
       this.X0 = nx; this.X1 = nx + this.n; this.baseY = ny; this.Y0 = ny - this.top;
+      if (!world) return;
+      // 창 위치는 창을 끄는 동안 매 프레임 들어온다. 털림은 0.064초 동안 움직인 거리를 모아서 판단한다 (예전 64ms 간격과 같은 느낌)
+      const now = world.time, acc = this.moveAcc || (this.moveAcc = { dx: 0, dy: 0, t: now });
+      if (now - acc.t > 0.2) { acc.dx = 0; acc.dy = 0; acc.t = now; }
+      acc.dx += dx; acc.dy += dy;
+      if (now - acc.t < 0.064) return;
+      dx = acc.dx; dy = acc.dy; acc.dx = 0; acc.dy = 0; acc.t = now;
       const dist = Math.abs(dx) + Math.abs(dy);
-      if (dist > 18 && world) {
+      if (dist > 18) {
         const k = Math.max(0.9, 1 - dist * 0.0007);
         for (let i = 0; i < this.n; i++) this.h[i] *= k;
         const m = Math.min(7, 1 + ((dist / 30) | 0));
